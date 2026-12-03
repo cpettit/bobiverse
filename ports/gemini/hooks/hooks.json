@@ -1,0 +1,123 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|resume",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${extensionPath}/hooks/scripts/gate.py\" --harness gemini run jeeves",
+            "timeout": 30000
+          }
+        ]
+      }
+    ],
+    "BeforeAgent": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${extensionPath}/hooks/scripts/gate.py\" --harness gemini run mission:save",
+            "timeout": 30000
+          }
+        ]
+      }
+    ],
+    "BeforeTool": [
+      {
+        "matcher": "run_shell_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${extensionPath}/hooks/scripts/gate.py\" --harness gemini pre busters prime_directive suddar phi_guard data_zones egress preflight_seal",
+            "timeout": 120000
+          }
+        ]
+      },
+      {
+        "matcher": "write_file|replace",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${extensionPath}/hooks/scripts/gate.py\" --harness gemini pre suddar prime_directive phi_guard data_zones",
+            "timeout": 30000
+          }
+        ]
+      },
+      {
+        "matcher": "read_file|read_many_files|glob|grep_search|search_file_content|list_directory",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${extensionPath}/hooks/scripts/gate.py\" --harness gemini pre data_zones",
+            "timeout": 30000
+          }
+        ]
+      },
+      {
+        "matcher": "mcp_.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${extensionPath}/hooks/scripts/gate.py\" --harness gemini pre data_zones",
+            "timeout": 30000
+          }
+        ]
+      },
+      {
+        "matcher": "web_fetch|google_web_search",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${extensionPath}/hooks/scripts/gate.py\" --harness gemini pre egress",
+            "timeout": 30000
+          }
+        ]
+      },
+      {
+        "matcher": "invoke_agent",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${extensionPath}/hooks/scripts/gate.py\" --harness gemini pre oracle_gate",
+            "timeout": 30000
+          }
+        ]
+      }
+    ],
+    "AfterTool": [
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${extensionPath}/hooks/scripts/gate.py\" --harness gemini post bobnet_mark autofactory audit",
+            "timeout": 150000
+          }
+        ]
+      }
+    ],
+    "AfterAgent": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${extensionPath}/hooks/scripts/gate.py\" --harness gemini run bobnet_log",
+            "timeout": 45000
+          }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${extensionPath}/hooks/scripts/gate.py\" --harness gemini run scut:notification",
+            "timeout": 30000
+          }
+        ]
+      }
+    ]
+  }
+}
