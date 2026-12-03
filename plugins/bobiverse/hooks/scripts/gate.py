@@ -10,6 +10,13 @@ in-process instead:
     python3 gate.py pre  busters prime_directive suddar phi_guard data_zones egress
     python3 gate.py post bobnet_mark autofactory audit
     python3 gate.py run  mission:save          # any event; script:arg passes argv
+    python3 gate.py --harness codex pre busters …   # Codex/Copilot/Gemini event
+
+--harness (claude, codex, copilot, gemini, auto; default auto) translates the
+incoming event into Claude Code's shape before the scripts see it, and the
+verdict back into that agent's format. "auto" works it out from the event,
+so the Claude plugin loaded as-is into another agent still gets it right.
+See harness.py.
 
 The hook scripts themselves are unchanged and still run standalone (the
 self-tests call them directly). Each is executed with runpy against the same
@@ -30,6 +37,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 import runpy
 import sys
 from pathlib import Path
@@ -39,6 +47,7 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
 from bobnet import read_stdin_text, utf8_stdio  # noqa: E402
+import harness as hz  # noqa: E402
 
 RANK = {"allow": 0, "ask": 1, "deny": 2}
 
@@ -74,50 +83,84 @@ def decision_of(stdout: str):
     return h.get("permissionDecision"), h.get("permissionDecisionReason", "")
 
 
+def split_harness(argv):
+    """Pull `--harness X` (or `--harness=X`) out of argv, wherever it is."""
+    harness, rest, i = "auto", [], 0
+    while i < len(argv):
+        a = argv[i]
+        if a == "--harness" and i + 1 < len(argv):
+            harness, i = argv[i + 1].lower(), i + 2
+            continue
+        if a.startswith("--harness="):
+            harness = a.split("=", 1)[1].lower()
+        else:
+            rest.append(a)
+        i += 1
+    return (harness if harness in hz.HARNESSES else "auto"), rest
+
+
+def project_dir_env():
+    """The guards read CLAUDE_PROJECT_DIR; give them the other agents' version."""
+    if not os.environ.get("CLAUDE_PROJECT_DIR"):
+        for k in ("GEMINI_PROJECT_DIR", "COPILOT_PROJECT_DIR"):
+            if os.environ.get(k):
+                os.environ["CLAUDE_PROJECT_DIR"] = os.environ[k]
+                break
+
+
 def main():
-    if len(sys.argv) < 3:
+    harness, args = split_harness(sys.argv[1:])
+    if len(args) < 2:
         sys.exit(0)
-    mode, scripts = sys.argv[1], sys.argv[2:]
+    mode, scripts = args[0], args[1:]
     utf8_stdio()
     raw = read_stdin_text()
+    if harness == "auto":
+        try:
+            harness = hz.detect(json.loads(raw) if raw.strip() else {})
+        except Exception:
+            harness = "claude"
+    if harness != "claude":
+        project_dir_env()
+        try:
+            incoming = json.loads(raw) if raw.strip() else {}
+        except Exception:
+            incoming = {}
+        events = [json.dumps(e) for e in hz.normalize(incoming, harness)] or [raw]
+        event_name = (hz.normalize(incoming, harness) or [{}])[0].get("hook_event_name", "")
+    else:
+        events, event_name = [raw], ""
+    raw = events[0]
 
     if mode == "pre":
         best, reasons = "allow", []
-        for s in scripts:
-            code, out, _ = run_one(s, raw)
-            if code != 0:
-                continue  # crashed or errored: fail open, as standalone hooks do
-            d, why = decision_of(out)
-            if d not in RANK:
-                continue
-            if RANK[d] > RANK[best]:
-                best, reasons = d, [why]
-            elif RANK[d] == RANK[best] and d != "allow":
-                reasons.append(why)
+        for one in events:
+            for s in scripts:
+                code, out, _ = run_one(s, one)
+                if code != 0:
+                    continue  # crashed or errored: fail open, as standalone hooks do
+                d, why = decision_of(out)
+                if d not in RANK:
+                    continue
+                if RANK[d] > RANK[best]:
+                    best, reasons = d, [why]
+                elif RANK[d] == RANK[best] and d != "allow" and why not in reasons:
+                    reasons.append(why)
+                if best == "deny":
+                    break
             if best == "deny":
                 break
         if best != "allow":
-            print(
-                json.dumps(
-                    {
-                        "hookSpecificOutput": {
-                            "hookEventName": "PreToolUse",
-                            "permissionDecision": best,
-                            "permissionDecisionReason": "\n\n".join(
-                                r for r in reasons if r
-                            ),
-                        }
-                    }
-                )
-            )
+            print(hz.emit_pre(best, "\n\n".join(r for r in reasons if r), harness))
         sys.exit(0)
 
     if mode == "post":
         feedback = []
-        for s in scripts:
-            code, _, err = run_one(s, raw)
-            if code == 2 and err.strip():
-                feedback.append(err.strip())
+        for one in events:
+            for s in scripts:
+                code, _, err = run_one(s, one)
+                if code == 2 and err.strip() and err.strip() not in feedback:
+                    feedback.append(err.strip())
         if feedback:
             sys.stderr.write("\n\n".join(feedback) + "\n")
             sys.exit(2)
@@ -132,12 +175,13 @@ def main():
             sys.exit(2)
         stripped = out.strip()
         if stripped.startswith("{"):
-            print(stripped)  # a JSON decision (e.g. Stop's block) — first one wins
+            # a JSON decision (e.g. Stop's block) — first one wins
+            print(hz.emit_decision_json(stripped, harness))
             sys.exit(0)
         if stripped:
             context.append(stripped)
     if context:
-        print("\n\n".join(context))
+        print(hz.emit_context("\n\n".join(context), event_name, harness))
     sys.exit(0)
 
 
