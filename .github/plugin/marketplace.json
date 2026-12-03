@@ -1,0 +1,13 @@
+{
+  "name": "bobiverse",
+  "owner": { "name": "Chloe Pettit" },
+  "metadata": { "description": "The Bobiverse guards, skills and crew for GitHub Copilot CLI." },
+  "plugins": [
+    {
+      "name": "bobiverse",
+      "source": "./ports/copilot",
+      "description": "Busters, the Prime Directive, SUDDAR, PHI guard, data zones, egress and the audit chain as Copilot hooks, plus the Bob crew as custom agents and their commands as skills.",
+      "version": "0.4.2"
+    }
+  ]
+}

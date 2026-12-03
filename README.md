@@ -17,6 +17,8 @@ The Bobs are the fun part. The hooks are the reason to keep it installed.
 /plugin install bobnet-display@bobiverse   # optional: the Moot Hall live display
 ```
 
+**Not on Claude Code?** The guards and workflows also run on OpenAI Codex CLI, GitHub Copilot CLI and Gemini CLI. See [docs/harnesses.md](docs/harnesses.md) and the install notes in [`ports/`](ports/).
+
 ---
 
 ## What the hooks do

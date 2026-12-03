@@ -1,0 +1,16 @@
+{
+  "name": "bobiverse",
+  "version": "0.4.2",
+  "description": "The Bobiverse guards (Busters, the Prime Directive, SUDDAR, PHI guard, data zones, egress, preflight seal, audit chain) plus the Bob crew's skills, ported from the Claude Code plugin.",
+  "author": {
+    "name": "Chloe Pettit"
+  },
+  "keywords": [
+    "bobiverse",
+    "guardrails",
+    "security",
+    "hooks",
+    "skills"
+  ],
+  "skills": "./skills/"
+}

@@ -34,6 +34,10 @@ jobs:
           EOF
       - name: Hook self-tests
         run: python3 plugins/bobiverse/hooks/scripts/selftest.py
+      - name: Harness adapter self-tests (Codex, Copilot, Gemini)
+        run: python3 plugins/bobiverse/hooks/scripts/harness_selftest.py
+      - name: Generated ports are up to date
+        run: python3 ports/build.py --check
       - name: Moot Hall mod tests
         run: claude plugin test plugins/bobnet-display
       - name: Shield mod tests
