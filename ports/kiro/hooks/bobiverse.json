@@ -1,0 +1,132 @@
+{
+  "version": "v1",
+  "hooks": [
+    {
+      "name": "bobiverse-jeeves",
+      "trigger": "SessionStart",
+      "action": {
+        "type": "command",
+        "command": "{GATE} --harness kiro run jeeves"
+      },
+      "timeout": 30,
+      "enabled": true
+    },
+    {
+      "name": "bobiverse-mission-restore",
+      "trigger": "PostCompact",
+      "action": {
+        "type": "command",
+        "command": "{GATE} --harness kiro run mission:restore"
+      },
+      "timeout": 30,
+      "enabled": true
+    },
+    {
+      "name": "bobiverse-mission-save",
+      "trigger": "UserPromptSubmit",
+      "action": {
+        "type": "command",
+        "command": "{GATE} --harness kiro run mission:save"
+      },
+      "timeout": 30,
+      "enabled": true
+    },
+    {
+      "name": "bobiverse-guards-shell",
+      "trigger": "PreToolUse",
+      "matcher": "^(execute_bash|execute_pwsh|execute_cmd|run_command|shell)$",
+      "action": {
+        "type": "command",
+        "command": "{GATE} --harness kiro pre busters prime_directive suddar phi_guard data_zones egress preflight_seal"
+      },
+      "timeout": 120,
+      "enabled": true
+    },
+    {
+      "name": "bobiverse-guards-write",
+      "trigger": "PreToolUse",
+      "matcher": "^(fs_write|fs_append|str_replace|delete_file|write|edit_code)$",
+      "action": {
+        "type": "command",
+        "command": "{GATE} --harness kiro pre suddar prime_directive phi_guard data_zones"
+      },
+      "timeout": 30,
+      "enabled": true
+    },
+    {
+      "name": "bobiverse-data-zones-read",
+      "trigger": "PreToolUse",
+      "matcher": "^(read_file|read_files|read|fs_read|read_code|code|list_directory|file_search|glob|grep_search|grep)$",
+      "action": {
+        "type": "command",
+        "command": "{GATE} --harness kiro pre data_zones"
+      },
+      "timeout": 30,
+      "enabled": true
+    },
+    {
+      "name": "bobiverse-data-zones-mcp",
+      "trigger": "PreToolUse",
+      "matcher": "^mcp_.*",
+      "action": {
+        "type": "command",
+        "command": "{GATE} --harness kiro pre data_zones"
+      },
+      "timeout": 30,
+      "enabled": true
+    },
+    {
+      "name": "bobiverse-egress-web",
+      "trigger": "PreToolUse",
+      "matcher": "^(web_fetch|web_search|remote_web_search)$",
+      "action": {
+        "type": "command",
+        "command": "{GATE} --harness kiro pre egress"
+      },
+      "timeout": 30,
+      "enabled": true
+    },
+    {
+      "name": "bobiverse-oracle-gate",
+      "trigger": "PreToolUse",
+      "matcher": "^(invoke_sub_agent|delegate|subagent_.*)$",
+      "action": {
+        "type": "command",
+        "command": "{GATE} --harness kiro pre oracle_gate"
+      },
+      "timeout": 30,
+      "enabled": true
+    },
+    {
+      "name": "bobiverse-audit",
+      "trigger": "PostToolUse",
+      "matcher": ".*",
+      "action": {
+        "type": "command",
+        "command": "{GATE} --harness kiro post bobnet_mark autofactory audit"
+      },
+      "timeout": 150,
+      "enabled": true
+    },
+    {
+      "name": "bobiverse-drift",
+      "trigger": "SubagentStop",
+      "action": {
+        "type": "command",
+        "command": "{GATE} --harness kiro run drift"
+      },
+      "timeout": 30,
+      "enabled": true
+    },
+    {
+      "name": "bobiverse-bobnet-log",
+      "trigger": "Stop",
+      "action": {
+        "type": "command",
+        "command": "{GATE} --harness kiro run bobnet_log"
+      },
+      "timeout": 45,
+      "enabled": true
+    }
+  ]
+}

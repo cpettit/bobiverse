@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-build.py — generate the Codex, Copilot and Gemini ports from the Claude Code plugin.
+build.py — generate the Codex, Copilot, Gemini and Kiro ports from the Claude Code plugin.
 
-    python3 ports/build.py           # regenerate ports/codex, ports/copilot, ports/gemini
+    python3 ports/build.py           # regenerate ports/codex, ports/copilot, ports/gemini, ports/kiro
     python3 ports/build.py --check   # CI: fail if the checked-in ports are stale
 
 plugins/bobiverse is the single source of truth. Everything under
@@ -13,8 +13,12 @@ What each port gets:
           agent's events, calling gate.py --harness <agent>
   skills  every command in commands/*.md as skills/<name>/SKILL.md
   crew    the agents in each agent's own format (Codex: TOML to copy into
-          ~/.codex/agents; Copilot: .agent.md; Gemini: subagent .md)
-  extra   Gemini also gets each command as a /slash command (commands/*.toml)
+          ~/.codex/agents; Copilot: .agent.md; Gemini: subagent .md;
+          Kiro: custom-agent .md)
+  extra   Gemini also gets each command as a /slash command (commands/*.toml).
+          Kiro gets a steering file with the crew roster and install.py,
+          which copies everything into ~/.kiro (or a repo's .kiro) and
+          points the hooks at the local Python.
 """
 
 from __future__ import annotations
@@ -31,7 +35,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "plugins" / "bobiverse"
 OUT = ROOT / "ports"
-PORTS = ("codex", "copilot", "gemini")
+PORTS = ("codex", "copilot", "gemini", "kiro")
 
 SKIP_SCRIPTS = {"selftest.py", "harness_selftest.py"}
 
@@ -51,6 +55,20 @@ COPILOT_TOOL = {
     "WebFetch": "web",
     "Agent": "agent",
     "Task": "agent",
+}
+KIRO_TOOL = {  # Claude tool -> Kiro tool group
+    "Bash": "shell",
+    "Read": "read",
+    "Glob": "read",
+    "Grep": "read",
+    "Edit": "write",
+    "Write": "write",
+    "MultiEdit": "write",
+    "NotebookEdit": "write",
+    "WebSearch": "web",
+    "WebFetch": "web",
+    "Agent": "subagent",
+    "Task": "subagent",
 }
 GEMINI_TOOL = {
     "Bash": ["run_shell_command"],
@@ -108,22 +126,27 @@ def plugin_version() -> str:
 
 # ---------------------------------------------------------------- skills
 
-AGENT_CMD = {"codex": "codex exec", "copilot": "copilot -p", "gemini": "gemini -p"}
+AGENT_CMD = {
+    "codex": "codex exec",
+    "copilot": "copilot -p",
+    "gemini": "gemini -p",
+    "kiro": "kiro-cli chat --no-interactive",
+}
 SUBAGENTS = {
     "codex": "Codex's subagents (spawn an agent with that role if the Bobiverse crew is installed in ~/.codex/agents)",
     "copilot": "a Copilot custom agent of that name (the task tool lists them as bobiverse:<name>)",
     "gemini": "the Gemini subagent of that name",
+    "kiro": "the Kiro custom agent of that name (Kiro offers it as a `subagent_<name>` tool)",
 }
 
 
 def port_body(body: str, agent: str, args_token: str) -> str:
     """Rewrite the Claude-specific bits of a command body for another agent."""
     b = body.replace("$ARGUMENTS", args_token)
-    root = (
-        "the plugin root (two folders above this SKILL.md)"
-        if agent != "gemini"
-        else "the extension root"
-    )
+    root = {
+        "gemini": "the extension root",
+        "kiro": "the `bobiverse` folder next to this skills folder (`~/.kiro/bobiverse`, or `.kiro/bobiverse` in the repo)",
+    }.get(agent, "the plugin root (two folders above this SKILL.md)")
     b = re.sub(r'"?\$\{CLAUDE_PLUGIN_ROOT\}"?', "<plugin root>", b)
     if "<plugin root>" in b:
         b += f"\n\n`<plugin root>` above is {root}. Resolve it to an absolute path before running anything.\n"
@@ -137,11 +160,18 @@ def port_body(body: str, agent: str, args_token: str) -> str:
 
 
 def preamble(agent: str) -> str:
+    extra = ""
+    if agent == "kiro":
+        extra = (
+            " Shell snippets below are written for bash; on Windows, Kiro's shell is PowerShell, so "
+            "run the equivalent there and use `python` where it says `python3`."
+        )
     return (
         "> Ported from the Bobiverse plugin for Claude Code. Where this says to spawn a Bob "
         f"(`milo`, `riker`, …), use {SUBAGENTS[agent]}. If that Bob isn't available, do that part "
         "yourself in that Bob's role: their brief is in `agents/` in this plugin. The Bobnet guards "
-        "(Busters, the Prime Directive, SUDDAR, PHI guard, data zones, egress) run as hooks either way.\n\n"
+        "(Busters, the Prime Directive, SUDDAR, PHI guard, data zones, egress) run as hooks either way."
+        + extra + "\n\n"
     )
 
 
@@ -153,11 +183,15 @@ def write_skills(dst: Path, agent: str):
         args = "the request the user gave with this skill" + (
             f" (expected: `{hint}`)" if hint else ""
         )
+        mark = ""
+        if agent == "kiro":
+            args = "$ARGUMENTS"  # Kiro fills this in from the slash command
+            mark = KIRO_MARK + "\n\n"
         text = (
             "---\n"
             f"name: {name}\n"
             f"description: {yaml_str(fm.get('description', name))}\n"
-            "---\n\n" + preamble(agent) + port_body(body, agent, args).lstrip()
+            "---\n\n" + mark + preamble(agent) + port_body(body, agent, args).lstrip()
         )
         p = dst / "skills" / name / "SKILL.md"
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -228,6 +262,20 @@ def write_crew(dst: Path, agent: str):
             p = dst / "agents" / f"{name}.md"
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text("\n".join(lines + ["---", "", body + note, ""]))
+        elif agent == "kiro":
+            # No tools: in Claude means "everything"; Kiro needs it spelled out.
+            tools = sorted({KIRO_TOOL[t] for t in tools_of(fm) if t in KIRO_TOOL}) or ["*"]
+            lines = [
+                "---",
+                f"name: {name}",
+                f"description: {yaml_str(desc)}",
+                "tools: [" + ", ".join(yaml_str(t) for t in tools) + "]",
+            ]
+            if tools == ["*"]:
+                lines.append("includeMcpJson: true")
+            p = dst / "agents" / f"{name}.md"
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text("\n".join(lines + ["---", "", KIRO_MARK, "", body + note, ""]))
 
 
 # ---------------------------------------------------------------- hooks
@@ -252,6 +300,72 @@ def claude_style(entries: dict, cmd_prefix: str, timeout_unit: int = 1) -> dict:
                 row = {"matcher": matcher, **row}
             out[event].append(row)
     return {"hooks": out}
+
+
+KIRO_MARK = "<!-- Generated by Bobiverse ports/build.py; install.py manages this file. -->"
+
+# Kiro matchers: a plain name is a tool selector, anything with regex characters
+# is a regex on the tool id. Ids from Kiro CLI 3.11 (execute_pwsh on Windows).
+KIRO_SHELL = "^(execute_bash|execute_pwsh|execute_cmd|run_command|shell)$"
+KIRO_WRITE = "^(fs_write|fs_append|str_replace|delete_file|write|edit_code)$"
+KIRO_READ = "^(read_file|read_files|read|fs_read|read_code|code|list_directory|file_search|glob|grep_search|grep)$"
+KIRO_WEB = "^(web_fetch|web_search|remote_web_search)$"
+KIRO_AGENT = "^(invoke_sub_agent|delegate|subagent_.*)$"
+
+
+def kiro_hooks() -> dict:
+    """Kiro hook file (schema v1). {GATE} is filled in by install.py."""
+    gate = "{GATE} --harness kiro"
+    rows = [
+        ("jeeves", "SessionStart", None, "run jeeves", 30),
+        ("mission-restore", "PostCompact", None, "run mission:restore", 30),
+        ("mission-save", "UserPromptSubmit", None, "run mission:save", 30),
+        ("guards-shell", "PreToolUse", KIRO_SHELL, f"pre {PRE_BASH}", 120),
+        ("guards-write", "PreToolUse", KIRO_WRITE, f"pre {PRE_WRITE}", 30),
+        ("data-zones-read", "PreToolUse", KIRO_READ, "pre data_zones", 30),
+        ("data-zones-mcp", "PreToolUse", "^mcp_.*", "pre data_zones", 30),
+        ("egress-web", "PreToolUse", KIRO_WEB, "pre egress", 30),
+        ("oracle-gate", "PreToolUse", KIRO_AGENT, "pre oracle_gate", 30),
+        ("audit", "PostToolUse", ".*", f"post {POST}", 150),
+        ("drift", "SubagentStop", None, "run drift", 30),
+        ("bobnet-log", "Stop", None, "run bobnet_log", 45),
+    ]
+    hooks = []
+    for name, trigger, matcher, args, timeout in rows:
+        h = {"name": f"bobiverse-{name}", "trigger": trigger}
+        if matcher:
+            h["matcher"] = matcher
+        h["action"] = {"type": "command", "command": f"{gate} {args}"}
+        h["timeout"] = timeout
+        h["enabled"] = True
+        hooks.append(h)
+    return {"version": "v1", "hooks": hooks}
+
+
+def kiro_steering(dst: Path):
+    roster = []
+    for name, fm, _ in agents():
+        sentences = re.split(r"(?<=\.)\s+", fm.get("description", name))
+        use = next((x for x in sentences if x.startswith("Use ")), sentences[0])
+        roster.append(f"- **{name}**: {use}")
+    skills = ", ".join(f"/{c.stem}" for c in sorted((SRC / "commands").glob("*.md")))
+    text = (
+        "---\ninclusion: always\n---\n\n"
+        f"{KIRO_MARK}\n\n"
+        "# Bobiverse crew\n\n"
+        "The Bobiverse crew is installed as Kiro custom agents. For work that fits a Bob, "
+        "delegate to that agent (its `subagent_<name>` tool) instead of doing it all yourself; "
+        "use **bob** to triage anything big or vague. Read-only Bobs report and never change files.\n\n"
+        + "\n".join(roster)
+        + f"\n\nWorkflows (skills, also slash commands): {skills}.\n\n"
+        "The Bobnet guards (Busters, Prime Directive, SUDDAR, PHI guard, data zones, egress, "
+        "Oracle gate, audit chain) run as hooks. When one denies a tool call, don't retry it or "
+        "work around it: tell the user what was blocked and why. Cross-session notes live in "
+        "`.bobnet/journal.md`.\n"
+    )
+    p = dst / "steering" / "bobiverse.md"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(text)
 
 
 def hooks_for(agent: str) -> dict:
@@ -410,13 +524,21 @@ def readme(dst: Path, agent: str):
 
 def build_one(dst: Path, agent: str):
     scripts = dst / "hooks" / "scripts"
+    if agent == "kiro":  # laid out the way it sits under ~/.kiro
+        scripts = dst / "bobiverse" / "hooks" / "scripts"
     scripts.mkdir(parents=True, exist_ok=True)
     for f in sorted((SRC / "hooks" / "scripts").glob("*.py")):
         if f.name not in SKIP_SCRIPTS:
             shutil.copy2(f, scripts / f.name)
-    (dst / "hooks" / "hooks.json").write_text(
-        json.dumps(hooks_for(agent), indent=2) + "\n"
-    )
+    if agent == "kiro":
+        (dst / "hooks").mkdir(parents=True, exist_ok=True)
+        (dst / "hooks" / "bobiverse.json").write_text(json.dumps(kiro_hooks(), indent=2) + "\n")
+        kiro_steering(dst)
+        shutil.copy2(OUT / "templates" / "kiro_install.py", dst / "install.py")
+    else:
+        (dst / "hooks" / "hooks.json").write_text(
+            json.dumps(hooks_for(agent), indent=2) + "\n"
+        )
     write_skills(dst, agent)
     write_crew(dst, agent)
     if agent == "gemini":

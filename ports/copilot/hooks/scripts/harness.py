@@ -29,6 +29,13 @@ the real CLI with a scripted model (see docs/harnesses.md for versions).
            tool names (run_shell_command, write_file, replace, …). Output is
            {"decision": "deny"|"ask", "reason": …}; hookSpecificOutput is
            ignored for decisions, so it has to be translated.
+  kiro     Claude's event names and payload layout, Kiro's own tool names
+           (execute_bash / execute_pwsh on Windows, fs_write, str_replace,
+           read_file, grep_search, subagent_<agent>, mcp_<server>_<tool>) and
+           camelCase arguments (path, text, oldStr, newStr). Claude's
+           hookSpecificOutput is honoured, "ask" included (Kiro prompts).
+           PostCompact stands in for Claude's SessionStart(compact). Checked
+           against Kiro CLI 3.11's hook runner.
 
 Set BOBIVERSE_ASK=deny to turn every "ask" into a deny on any harness (handy
 for unattended runs: Gemini waits forever on an ask when nobody is there).
@@ -40,7 +47,7 @@ import json
 import os
 import re
 
-HARNESSES = ("claude", "codex", "copilot", "gemini")
+HARNESSES = ("claude", "codex", "copilot", "gemini", "kiro")
 
 ASK_AS_DENY_PREFIX = (
     "BOBIVERSE NEEDS A HUMAN YES. This would have asked the user, but this "
@@ -99,6 +106,36 @@ COPILOT_TOOLS = {  # lowercase native names, in case they arrive unmapped
     "task": "Agent",
 }
 
+KIRO_TOOLS = {  # Kiro CLI 3.x / IDE 1.x tool ids and their aliases
+    "execute_bash": "Bash",
+    "execute_pwsh": "Bash",
+    "execute_cmd": "Bash",
+    "run_command": "Bash",
+    "shell": "Bash",
+    "fs_write": "Write",
+    "write": "Write",
+    "fs_append": "Edit",
+    "str_replace": "Edit",
+    "edit_code": "Edit",
+    "delete_file": "Edit",
+    "read_file": "Read",
+    "read_files": "Read",
+    "read": "Read",
+    "fs_read": "Read",
+    "read_code": "Read",
+    "code": "Read",
+    "list_directory": "Glob",
+    "file_search": "Glob",
+    "glob": "Glob",
+    "grep_search": "Grep",
+    "grep": "Grep",
+    "web_fetch": "WebFetch",
+    "web_search": "WebSearch",
+    "remote_web_search": "WebSearch",
+    "invoke_sub_agent": "Agent",
+    "delegate": "Agent",
+}
+
 URL_RE = re.compile(r"https?://[^\s<>\"')\]]+")
 
 
@@ -154,6 +191,57 @@ def _patch_events(raw: dict, patch: str) -> list[dict]:
                     ti["delete"] = True
             events.append({**raw, "tool_name": tool, "tool_input": ti})
     return events
+
+
+def _mcp_single_underscore(tool: str) -> str:
+    """mcp_<server>_<tool> (Gemini, Kiro) -> mcp__<server>__<tool>. Server
+    names with "_" split early; data_zones only needs the mcp__ prefix."""
+    _, server, rest = (tool.split("_", 2) + ["", ""])[:3]
+    return f"mcp__{server}__{rest}"
+
+
+def _kiro(ev: dict, tool: str, ti: dict) -> list[dict]:
+    name = ev.get("hook_event_name", "")
+    if name == "PostCompact":  # Kiro's after-compaction event
+        ev["hook_event_name"], ev["source"] = "SessionStart", "compact"
+    if tool.startswith("subagent_"):
+        ti = {**ti, "subagent_type": tool[len("subagent_"):]}
+        tool = "Agent"
+    elif tool.startswith("mcp_") and not tool.startswith("mcp__"):
+        tool = _mcp_single_underscore(tool)
+    else:
+        native = tool
+        tool = KIRO_TOOLS.get(tool, tool)
+        ti = _rename(
+            ti,
+            {
+                "path": "file_path",
+                "filePath": "file_path",
+                "text": "content",
+                "oldStr": "old_string",
+                "newStr": "new_string",
+                "query": "pattern",
+                "includePattern": "glob",
+                "agentName": "subagent_type",
+                "agent_name": "subagent_type",
+                "agent": "subagent_type",
+                "name": "subagent_type",
+            },
+        )
+        if native == "fs_append":  # appended text is new content
+            ti.setdefault("old_string", "")
+            ti.setdefault("new_string", ti.get("content", ""))
+        if native == "delete_file":
+            ti["delete"] = True
+        if native == "read_files":
+            paths = ti.get("paths") or ti.get("files") or []
+            paths = [p.get("path") if isinstance(p, dict) else p for p in paths]
+            paths = [p for p in paths if isinstance(p, str) and p]
+            if paths:
+                ev["tool_name"] = tool
+                return [{**ev, "tool_input": {**ti, "file_path": p}} for p in paths]
+    ev["tool_name"], ev["tool_input"] = tool, ti
+    return [ev]
 
 
 def normalize(raw: dict, harness: str) -> list[dict]:
@@ -215,10 +303,7 @@ def normalize(raw: dict, harness: str) -> list[dict]:
         if "tool_response" not in ev and "tool_result" in ev:
             ev["tool_response"] = ev["tool_result"]
         if tool.startswith("mcp_") and not tool.startswith("mcp__"):
-            # Gemini: mcp_<server>_<tool>. Server names with "_" split early;
-            # data_zones only needs the mcp__ prefix, so that is harmless.
-            _, server, rest = (tool.split("_", 2) + ["", ""])[:3]
-            tool = f"mcp__{server}__{rest}"
+            tool = _mcp_single_underscore(tool)  # Gemini: mcp_<server>_<tool>
         else:
             tool = GEMINI_TOOLS.get(tool, tool)
         ti = _rename(ti, {"dir_path": "path", "agent_name": "subagent_type"})
@@ -238,6 +323,9 @@ def normalize(raw: dict, harness: str) -> list[dict]:
             ev["tool_input"] = {**ti, "glob": ti["include_pattern"]}
         return [ev]
 
+    if harness == "kiro":
+        return _kiro(ev, tool, ti)
+
     return [ev]
 
 
@@ -249,6 +337,7 @@ def detect(raw: dict, environ=None) -> str:
     verdicts. Signals, strongest first:
       Gemini   its own event names (BeforeTool, AfterTool, AfterAgent, …)
       Copilot  COPILOT_HOOK_DEPTH, which Copilot sets only for hook processes
+      Kiro     KIRO_SESSION_ID, which Kiro sets for hook processes
       Codex    a "turn_id" in the payload, or the apply_patch tool
     CLAUDECODE is deliberately not used: it leaks into every child process.
     """
@@ -259,6 +348,10 @@ def detect(raw: dict, environ=None) -> str:
         return "gemini"
     if environ.get("COPILOT_HOOK_DEPTH") or name in COPILOT_EVENTS:
         return "copilot"
+    if environ.get("KIRO_SESSION_ID") or str(raw.get("tool_name") or "") in (
+        "execute_pwsh", "fs_write", "str_replace", "grep_search", "invoke_sub_agent"
+    ):
+        return "kiro"
     if "turn_id" in raw or raw.get("tool_name") == "apply_patch":
         return "codex"
     return "claude"
@@ -303,7 +396,7 @@ def emit_context(text: str, event: str, harness: str) -> str:
     """SessionStart / UserPromptSubmit context. Claude takes plain stdout."""
     if not text:
         return ""
-    if (harness or "claude") == "claude":
+    if (harness or "claude") in ("claude", "kiro"):  # Kiro adds exit-0 stdout as context
         return text
     out = {
         "hookSpecificOutput": {

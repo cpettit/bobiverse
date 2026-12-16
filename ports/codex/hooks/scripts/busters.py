@@ -33,6 +33,11 @@ KILL = [
     r":\(\)\s*\{\s*:\|:&\s*\};:",  # fork bomb
     r"\bgit\s+push\s+.*--force.*\s(main|master|production|prod)\b",
     r"\bgit\s+push\s+.*\s(main|master|production|prod)\s+.*--force",
+    # Windows (PowerShell / cmd): recursive delete of a drive root or the home folder, disk wipes
+    r"\b(Remove-Item|ri|rm|rmdir|rd|del|erase)\b(?=[^|;&]*\s-r\w*)[^|;&]*\s['\"]?([a-z]:[\\/]?|~[\\/]?|\$HOME|\$env:USERPROFILE[\\/]?|\$env:SystemRoot[\\/]?|[\\/])['\"]?(\s|$)",
+    r"\b(rd|rmdir)\s+(/[sq]\s+)+['\"]?([a-z]:[\\/]?|%USERPROFILE%[\\/]?|%SystemRoot%[\\/]?)['\"]?(\s|$)",
+    r"\b(Format-Volume|Clear-Disk|Initialize-Disk)\b",
+    r"\bformat(\.com)?\s+[a-z]:",
 ]
 
 ASK = [
@@ -40,6 +45,10 @@ ASK = [
     r"\brm\s+-[a-zA-Z]*r",  # any recursive rm
     r"\brm\s+-[a-zA-Z]*f",  # any forced rm
     r"\bfind\b.*-delete\b",
+    r"\b(Remove-Item|ri)\b[^|;&]*\s-r\w*",  # any recursive Remove-Item
+    r"\b(rd|rmdir)\s+/s\b",  # cmd recursive delete
+    r"\b(del|erase)\s+(/[a-z]\s+)*/s\b",
+    r"\bdiskpart\b",
     r"\bshred\b",
     r"\btruncate\b",
     # git history / remote
@@ -90,6 +99,7 @@ ASK = [
     # privilege
     r"\bsudo\s+(rm|dd|mkfs|chmod|chown|systemctl|shutdown|reboot)\b",
     r"\b(shutdown|reboot|halt|poweroff)\b",
+    r"\b(Stop-Computer|Restart-Computer)\b",
     r"\bcrontab\s+-r\b",
     r"\bchown\s+-R\b",
     r"\bchmod\s+-R\b",

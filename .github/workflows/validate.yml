@@ -34,7 +34,7 @@ jobs:
           EOF
       - name: Hook self-tests
         run: python3 plugins/bobiverse/hooks/scripts/selftest.py
-      - name: Harness adapter self-tests (Codex, Copilot, Gemini)
+      - name: Harness adapter self-tests (Codex, Copilot, Gemini, Kiro)
         run: python3 plugins/bobiverse/hooks/scripts/harness_selftest.py
       - name: Generated ports are up to date
         run: python3 ports/build.py --check
