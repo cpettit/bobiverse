@@ -56,7 +56,13 @@ def gate(harness, mode, scripts, event, project, env=None, flag=True):
         e["CLAUDE_PROJECT_DIR"] = project
     e.update(env or {})
     r = subprocess.run(
-        [sys.executable, str(HERE / "gate.py"), *(["--harness", harness] if flag else []), mode, *scripts],
+        [
+            sys.executable,
+            str(HERE / "gate.py"),
+            *(["--harness", harness] if flag else []),
+            mode,
+            *scripts,
+        ],
         input=json.dumps(event),
         capture_output=True,
         text=True,
@@ -124,6 +130,18 @@ def gemini(tool, ti, event="BeforeTool"):
         "cwd": ".",
         "hook_event_name": event,
         "timestamp": "2026-12-03T00:00:00Z",
+        "tool_name": tool,
+        "tool_input": ti,
+    }
+
+
+def kiro(tool, ti, event="PreToolUse"):
+    # Layout of Kiro CLI 3.11's buildHookInput for PreToolUse.
+    return {
+        "session_id": "kr",
+        "hook_event_name": event,
+        "cwd": ".",
+        "tool_use_id": "tooluse_1",
         "tool_name": tool,
         "tool_input": ti,
     }
@@ -197,14 +215,34 @@ with tempfile.TemporaryDirectory() as P:
     )
 
     print("auto-detect (the Claude plugin loaded as-is into another agent)")
-    claude_ev = {"session_id": "s", "transcript_path": "", "permission_mode": "default",
-                 "hook_event_name": "PreToolUse", "tool_name": "Bash"}
+    claude_ev = {
+        "session_id": "s",
+        "transcript_path": "",
+        "permission_mode": "default",
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Bash",
+    }
     check("detect: Claude payload → claude", hz.detect(claude_ev, {}), "claude")
-    check("detect: Codex payload (turn_id) → codex", hz.detect(codex("Bash", {"command": "ls"}), {}), "codex")
-    check("detect: Copilot hook process → copilot",
-          hz.detect(copilot("Bash", {"command": "ls"}), {"COPILOT_HOOK_DEPTH": "1"}), "copilot")
-    check("detect: Gemini event name → gemini", hz.detect(gemini("write_file", {}), {}), "gemini")
-    check("detect: CLAUDECODE alone means nothing", hz.detect(claude_ev, {"CLAUDECODE": "1"}), "claude")
+    check(
+        "detect: Codex payload (turn_id) → codex",
+        hz.detect(codex("Bash", {"command": "ls"}), {}),
+        "codex",
+    )
+    check(
+        "detect: Copilot hook process → copilot",
+        hz.detect(copilot("Bash", {"command": "ls"}), {"COPILOT_HOOK_DEPTH": "1"}),
+        "copilot",
+    )
+    check(
+        "detect: Gemini event name → gemini",
+        hz.detect(gemini("write_file", {}), {}),
+        "gemini",
+    )
+    check(
+        "detect: CLAUDECODE alone means nothing",
+        hz.detect(claude_ev, {"CLAUDECODE": "1"}),
+        "claude",
+    )
 
     print("codex")
     H = "codex"
@@ -317,10 +355,34 @@ with tempfile.TemporaryDirectory() as P:
         "allow",
     )
 
-    check("codex, no --harness flag: ask still becomes deny",
-          verdict(H, gate(H, "pre", BASH_SET, codex("Bash", {"command": DESTROY}), P, flag=False)[1]), "deny")
-    check("codex, no flag: patch with an SSN → deny",
-          verdict(H, gate(H, "pre", WRITE_SET, codex("apply_patch", {"command": patch(f"*** Add File: p.csv\n+ann,{REAL_SSN}\n")}), P, flag=False)[1]), "deny")
+    check(
+        "codex, no --harness flag: ask still becomes deny",
+        verdict(
+            H,
+            gate(
+                H, "pre", BASH_SET, codex("Bash", {"command": DESTROY}), P, flag=False
+            )[1],
+        ),
+        "deny",
+    )
+    check(
+        "codex, no flag: patch with an SSN → deny",
+        verdict(
+            H,
+            gate(
+                H,
+                "pre",
+                WRITE_SET,
+                codex(
+                    "apply_patch",
+                    {"command": patch(f"*** Add File: p.csv\n+ann,{REAL_SSN}\n")},
+                ),
+                P,
+                flag=False,
+            )[1],
+        ),
+        "deny",
+    )
 
     print("copilot")
     H = "copilot"
@@ -424,8 +486,22 @@ with tempfile.TemporaryDirectory() as P:
         "deny",
     )
 
-    check("copilot, no flag: create with an SSN → deny",
-          verdict(H, gate(H, "pre", WRITE_SET, copilot("Write", {"path": "p.csv", "file_text": f"ann,{REAL_SSN}"}), P, env={"COPILOT_HOOK_DEPTH": "1"}, flag=False)[1]), "deny")
+    check(
+        "copilot, no flag: create with an SSN → deny",
+        verdict(
+            H,
+            gate(
+                H,
+                "pre",
+                WRITE_SET,
+                copilot("Write", {"path": "p.csv", "file_text": f"ann,{REAL_SSN}"}),
+                P,
+                env={"COPILOT_HOOK_DEPTH": "1"},
+                flag=False,
+            )[1],
+        ),
+        "deny",
+    )
 
     print("gemini")
     H = "gemini"
@@ -602,6 +678,244 @@ with tempfile.TemporaryDirectory() as P:
     )
     check(
         "gemini: AfterAgent block relayed", verdict(H, out) in ("block", "allow"), True
+    )
+
+    print("kiro")
+    H = "kiro"
+    ev = hz.normalize(
+        kiro("str_replace", {"path": "x.py", "oldStr": "a", "newStr": "b"}), H
+    )[0]
+    check(
+        "kiro: str_replace path/oldStr/newStr → Edit file_path/old_string/new_string",
+        (
+            ev["tool_name"],
+            ev["tool_input"]["file_path"],
+            ev["tool_input"]["old_string"],
+            ev["tool_input"]["new_string"],
+        ),
+        ("Edit", "x.py", "a", "b"),
+    )
+    ev = hz.normalize(kiro("fs_write", {"path": "y.txt", "text": "hi"}), H)[0]
+    check(
+        "kiro: fs_write path/text → Write file_path/content",
+        (ev["tool_name"], ev["tool_input"]["file_path"], ev["tool_input"]["content"]),
+        ("Write", "y.txt", "hi"),
+    )
+    ev = hz.normalize(kiro("execute_pwsh", {"command": "dir"}), H)[0]
+    check("kiro: execute_pwsh → Bash", ev["tool_name"], "Bash")
+    ev = hz.normalize(kiro("subagent_thoth", {"prompt": "why?"}), H)[0]
+    check(
+        "kiro: subagent_thoth → Agent with subagent_type thoth",
+        (ev["tool_name"], ev["tool_input"]["subagent_type"]),
+        ("Agent", "thoth"),
+    )
+    ev = hz.normalize(kiro("mcp_warehouse_run_query", {"sql": "x"}), H)[0]
+    check(
+        "kiro: mcp_server_tool → mcp__server__tool",
+        ev["tool_name"],
+        "mcp__warehouse__run_query",
+    )
+    evs = hz.normalize(kiro("read_files", {"paths": ["a.txt", "data/phi/b.csv"]}), H)
+    check(
+        "kiro: read_files → one Read per path",
+        [e["tool_input"]["file_path"] for e in evs],
+        ["a.txt", "data/phi/b.csv"],
+    )
+    ev = hz.normalize(
+        {"session_id": "k", "cwd": ".", "hook_event_name": "PostCompact"}, H
+    )[0]
+    check(
+        "kiro: PostCompact → SessionStart(compact)",
+        (ev["hook_event_name"], ev.get("source")),
+        ("SessionStart", "compact"),
+    )
+    check(
+        "detect: KIRO_SESSION_ID → kiro",
+        hz.detect(kiro("fs_read", {}), {"KIRO_SESSION_ID": "s"}),
+        "kiro",
+    )
+
+    check(
+        "kiro: ls → allow",
+        verdict(
+            H,
+            gate(H, "pre", BASH_SET, kiro("execute_bash", {"command": "ls -la"}), P)[1],
+        ),
+        "allow",
+    )
+    check(
+        "kiro: catastrophic rm → deny",
+        verdict(
+            H, gate(H, "pre", BASH_SET, kiro("execute_bash", {"command": RMROOT}), P)[1]
+        ),
+        "deny",
+    )
+    check(
+        "kiro: Remove-Item -Recurse -Force C:\\ → deny",
+        verdict(
+            H,
+            gate(
+                H,
+                "pre",
+                BASH_SET,
+                kiro("execute_pwsh", {"command": "Remove-Item -Recurse -Force C:\\"}),
+                P,
+            )[1],
+        ),
+        "deny",
+    )
+    check(
+        "kiro: Remove-Item -Recurse .\\build → ask",
+        verdict(
+            H,
+            gate(
+                H,
+                "pre",
+                BASH_SET,
+                kiro(
+                    "execute_pwsh", {"command": "Remove-Item -Recurse -Force .\\build"}
+                ),
+                P,
+            )[1],
+        ),
+        "ask",
+    )
+    _, out, _ = gate(H, "pre", BASH_SET, kiro("execute_pwsh", {"command": DESTROY}), P)
+    check("kiro: terraform destroy → ask (Kiro prompts)", verdict(H, out), "ask")
+    _, out, _ = gate(
+        H,
+        "pre",
+        BASH_SET,
+        kiro("execute_pwsh", {"command": DESTROY}),
+        P,
+        env={"BOBIVERSE_ASK": "deny"},
+    )
+    check(
+        "kiro: BOBIVERSE_ASK=deny turns the ask into a deny",
+        (verdict(H, out), "HUMAN YES" in out),
+        ("deny", True),
+    )
+    check(
+        "kiro: fs_write with an SSN → deny",
+        verdict(
+            H,
+            gate(
+                H,
+                "pre",
+                WRITE_SET,
+                kiro("fs_write", {"path": f"{P}/p.csv", "text": f"ann,{REAL_SSN}"}),
+                P,
+            )[1],
+        ),
+        "deny",
+    )
+    check(
+        "kiro: str_replace adds a card number → deny",
+        verdict(
+            H,
+            gate(
+                H,
+                "pre",
+                WRITE_SET,
+                kiro(
+                    "str_replace",
+                    {
+                        "path": "bill.py",
+                        "oldStr": "x",
+                        "newStr": f"card = '{REAL_CARD}'",
+                    },
+                ),
+                P,
+            )[1],
+        ),
+        "deny",
+    )
+    check(
+        "kiro: str_replace on the audit log → deny",
+        verdict(
+            H,
+            gate(
+                H,
+                "pre",
+                WRITE_SET,
+                kiro(
+                    "str_replace",
+                    {
+                        "path": ".bobnet/audit/audit-2026-12.jsonl",
+                        "oldStr": "a",
+                        "newStr": "b",
+                    },
+                ),
+                P,
+            )[1],
+        ),
+        "deny",
+    )
+    check(
+        "kiro: harmless fs_write → allow",
+        verdict(
+            H,
+            gate(
+                H,
+                "pre",
+                WRITE_SET,
+                kiro("fs_write", {"path": "hello.py", "text": "print('hi')"}),
+                P,
+            )[1],
+        ),
+        "allow",
+    )
+    check(
+        "kiro: read_file in a PHI zone → ask",
+        verdict(
+            H,
+            gate(
+                H,
+                "pre",
+                ["data_zones"],
+                kiro("read_file", {"path": "data/phi/x.csv"}),
+                P,
+            )[1],
+        ),
+        "ask",
+    )
+    check(
+        "kiro: subagent_thoth → ask",
+        verdict(
+            H,
+            gate(
+                H, "pre", ["oracle_gate"], kiro("subagent_thoth", {"prompt": "why?"}), P
+            )[1],
+        ),
+        "ask",
+    )
+    check(
+        "kiro, no flag (KIRO_SESSION_ID set): SSN write → deny",
+        verdict(
+            H,
+            gate(
+                H,
+                "pre",
+                WRITE_SET,
+                kiro("fs_write", {"path": "p.csv", "text": f"ann,{REAL_SSN}"}),
+                P,
+                env={"KIRO_SESSION_ID": "s"},
+                flag=False,
+            )[1],
+        ),
+        "deny",
+    )
+    _, out, _ = gate(
+        H,
+        "run",
+        ["jeeves"],
+        {"session_id": "k", "cwd": P, "hook_event_name": "SessionStart"},
+        P,
+    )
+    check(
+        "kiro: SessionStart context is plain text (Kiro adds exit-0 stdout)",
+        bool(out.strip()) and not out.strip().startswith("{"),
+        True,
     )
 
 print()
